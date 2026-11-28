@@ -1,0 +1,10 @@
+{
+  "name": "New England Day Trips",
+  "short_name": "Day Trips",
+  "start_url": "/day-trip-planner/",
+  "scope": "/day-trip-planner/",
+  "display": "standalone",
+  "background_color": "#f7f4ec",
+  "theme_color": "#1f4d3a",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

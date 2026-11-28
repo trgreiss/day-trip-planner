@@ -1,0 +1,33 @@
+export type Focus = 'any' | 'outdoors' | 'food' | 'towns' | 'events'
+
+export interface PlanRequest {
+  date: string // ISO
+  departMin: number
+  focus: Focus
+}
+
+export interface ScheduledStop {
+  placeId: string
+  legMin: number // drive from the previous stop (or home)
+  arriveMin: number
+  startMin: number
+  endMin: number
+  note?: string
+}
+
+export interface Itinerary {
+  id: string
+  source: 'rules' | 'ai'
+  title: string
+  summary: string
+  regionIds: string[]
+  departMin: number
+  returnMin: number
+  homeLegMin: number
+  totalDriveMin: number
+  stops: ScheduledStop[]
+  reasons: string[]
+  warnings: string[]
+  tips: string[]
+  score: number
+}

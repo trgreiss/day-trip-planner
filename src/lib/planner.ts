@@ -1,0 +1,271 @@
+import { PLACES, PLACE_BY_ID } from '../data/places'
+import { HOME, REGION_BY_ID } from '../data/regions'
+import type { Category, Place } from '../data/types'
+import { type Daylight, getDaylight, maxOneWayMinutes } from './daylight'
+import { legMinutes } from './geo'
+import type { Itinerary, PlanRequest } from './plan-types'
+import { permutations, type Schedule, schedule } from './schedule'
+import { FOOD, HOME_REGION, type History, isAvailable, type PlaceScore, scorePlace } from './scoring'
+import { fmtTime } from './time'
+import type { Forecast } from './weather'
+
+export interface PlanContext {
+  req: PlanRequest
+  daylight: Daylight
+  capMin: number
+  scores: Map<string, PlaceScore>
+  history: History
+}
+
+export function buildContext(req: PlanRequest, forecast: Forecast | null, history: History, capOverride: number | null): PlanContext {
+  const daylight = getDaylight(req.date, HOME.lat, HOME.lon)
+  const capMin = maxOneWayMinutes(daylight.hours, capOverride)
+  const scores = new Map<string, PlaceScore>()
+  for (const p of PLACES) {
+    if (p.driveMin > capMin || !isAvailable(p, req.date)) continue
+    scores.set(p.id, scorePlace(p, req.date, req.focus, forecast, history))
+  }
+  return { req, daylight, capMin, scores, history }
+}
+
+const MEAL_TAGS = ['breakfast', 'lunch', 'dinner']
+/** A sit-down meal (not a tasting room or a farm stand). */
+const isMeal = (p: Place) => p.category === 'seafood' || p.category === 'restaurant' || MEAL_TAGS.some((t) => p.tags.includes(t))
+/** Places that only make sense as breakfast. */
+const breakfastOnly = (p: Place) => p.tags.includes('breakfast') && !p.tags.includes('lunch') && !p.tags.includes('dinner')
+
+/** A "real" hike takes a good part of the day; one per day is plenty. */
+export const isRealHike = (p: Place) => p.category === 'hike' && !!p.hike && (p.hike.miles >= 2.5 || p.hike.gainFt >= 800)
+
+/** Basic sanity rules for a set of stops, whoever proposed it. */
+export function validSet(places: Place[]): string | null {
+  if (places.filter(isRealHike).length > 1) return 'More than one big hike in a day'
+  if (places.filter(isMeal).length > 2) return 'More than two meal stops'
+  if (new Set(places.map((p) => p.id)).size !== places.length) return 'A place appears twice'
+  const foodCats = places.filter((p) => FOOD.includes(p.category)).map((p) => p.category)
+  if (new Set(foodCats).size !== foodCats.length) return 'Two food stops of the same kind'
+  return null
+}
+
+function evaluate(s: Schedule, ctx: PlanContext, anchorId: string): number {
+  let v = 0
+  const mealStarts: number[] = []
+  for (const st of s.stops) {
+    const sc = ctx.scores.get(st.placeId)?.score ?? 0
+    v += st.placeId === anchorId ? sc : sc * 0.55
+    const p = PLACE_BY_ID[st.placeId]
+    if (isMeal(p)) {
+      const t = st.startMin
+      mealStarts.push(t)
+      if (breakfastOnly(p)) {
+        v += t <= 630 ? 0.25 : -0.5
+      } else if ((t >= 660 && t <= 870) || (t >= 1020 && t <= 1200) || (p.tags.includes('breakfast') && t <= 630)) v += 0.25
+      else v -= 0.3
+    }
+    if (st.note?.startsWith('Shortened') || st.note?.startsWith('Cut short')) v -= 0.3
+  }
+  mealStarts.sort((a, b) => a - b)
+  for (let i = 1; i < mealStarts.length; i++) if (mealStarts[i] - mealStarts[i - 1] < 240) v -= 0.6
+  v -= 0.0017 * s.totalDriveMin
+  v -= 0.003 * s.waitMin
+  if (s.returnMin > 1230) v -= ((s.returnMin - 1230) / 30) * 0.25
+  if (s.departMin < 420) v -= ((420 - s.departMin) / 60) * 0.15
+  const activity = s.stops.reduce((a, st) => a + (st.endMin - st.startMin), 0)
+  if (activity < s.totalDriveMin * 0.8) v -= 0.3
+  return v
+}
+
+/** Best feasible order and departure for a set of stops, or null. */
+export function bestSchedule(places: Place[], ctx: PlanContext, anchorId: string, fixedOrder = false): { sched: Schedule; value: number } | null {
+  const orders = fixedOrder ? [places] : permutations(places)
+  const req = ctx.req.departMin
+  const departs = [req, req - 60, req - 120, req + 60, req + 120, req + 180].filter((d) => d >= 360 && d <= 780)
+  let best: { sched: Schedule; value: number } | null = null
+  for (const depart of departs) {
+    // Shifting away from the requested departure costs a little.
+    const shift = depart < req ? ((req - depart) / 60) * 0.12 : ((depart - req) / 60) * 0.08
+    for (const order of orders) {
+      const sched = schedule(order, depart, ctx.daylight)
+      if (!sched.feasible) continue
+      const value = evaluate(sched, ctx, anchorId) - shift
+      if (!best || value > best.value) best = { sched, value }
+    }
+  }
+  return best
+}
+
+function combos(anchor: Place, ctx: PlanContext): Place[][] {
+  const near = [...ctx.scores.values()]
+    .filter((s) => s.place.id !== anchor.id && legMinutes(anchor, s.place) <= 45)
+    .sort((a, b) => b.score - a.score)
+  const longHike = anchor.category === 'hike' && (anchor.hike?.miles ?? 0) >= 5
+  const foods = near.filter((s) => FOOD.includes(s.place.category)).slice(0, 4).map((s) => s.place)
+  const sights = near
+    .filter((s) => !FOOD.includes(s.place.category))
+    .filter((s) => !(longHike && s.place.category === 'hike'))
+    .filter((s) => !(anchor.category === 'hike' && s.place.category === 'hike' && (s.place.hike?.miles ?? 0) >= 4))
+    .slice(0, 3)
+    .map((s) => s.place)
+  const [f1, f2, f3] = foods
+  const [s1, s2] = sights
+  const raw: (Place | undefined)[][] = [
+    [anchor],
+    [anchor, f1],
+    [anchor, f2],
+    [anchor, f3],
+    [anchor, s1],
+    [anchor, f1, s1],
+    [anchor, f2, s1],
+    [anchor, f1, s2],
+    [anchor, f1, f2],
+    [anchor, f1, s1, f2],
+    [anchor, f1, s1, s2],
+  ]
+  const seen = new Set<string>()
+  const out: Place[][] = []
+  for (const c of raw) {
+    if (c.some((x) => !x)) continue
+    const set = c as Place[]
+    if (validSet(set)) continue
+    const key = set.map((p) => p.id).sort().join('|')
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(set)
+  }
+  return out
+}
+
+const VERB: Record<Category, string> = {
+  hike: 'Hike',
+  scenic: 'See',
+  coast: 'Walk',
+  town: 'Explore',
+  museum: 'Visit',
+  historic: 'Tour',
+  farm: 'Stop at',
+  maple: 'Have maple treats at',
+  cheese: 'Taste cheese at',
+  seafood: 'Eat at',
+  restaurant: 'Eat at',
+  brewery: 'Have a drink at',
+  winter: 'Ski or snowshoe at',
+  event: 'Go to',
+}
+
+export function describeStops(places: Place[]): string {
+  const parts = places.map((p, i) => {
+    const v = VERB[p.category]
+    return `${i === 0 ? v : v.toLowerCase()} ${p.name}`
+  })
+  if (parts.length === 1) return parts[0] + '.'
+  return parts.slice(0, -1).join(', ') + ', then ' + parts[parts.length - 1] + '.'
+}
+
+/** Turn a schedule into an itinerary with reasons, warnings and tips. */
+export function toItinerary(sched: Schedule, ctx: PlanContext, value: number, source: 'rules' | 'ai', extra?: { title?: string; summary?: string; reasons?: string[]; tips?: string[] }): Itinerary {
+  const places = sched.stops.map((s) => PLACE_BY_ID[s.placeId])
+  const score = (p: Place) => ctx.scores.get(p.id)?.score ?? 0
+  const sights = places.filter((p) => !FOOD.includes(p.category))
+  const anchor = (sights.length ? sights : places).reduce((a, b) => (score(b) > score(a) ? b : a))
+  const regionIds = [...new Set(places.map((p) => p.region))]
+  const reasons: string[] = []
+  const warnings: string[] = []
+  for (const p of places) {
+    const sc = ctx.scores.get(p.id)
+    sc?.reasons.forEach((r) => reasons.push(r.includes('weather') || r.includes('wet') ? `${r} (${p.name})` : r))
+    sc?.warnings.forEach((w) => warnings.push(`${p.name}: ${w}`))
+    if (ctx.history.visitedPlaces.has(p.id)) warnings.push(`You've been to ${p.name} before.`)
+  }
+  for (const r of regionIds) {
+    if (!ctx.history.regionVisits[r] && r !== HOME_REGION) reasons.push(`A new region for you: ${REGION_BY_ID[r].name}`)
+  }
+  const tips: string[] = []
+  const hasMeal = places.some(isMeal)
+  const spansLunch = sched.stops.some((s) => s.startMin <= 720 && s.endMin >= 780)
+  if (!hasMeal && spansLunch) tips.push('No lunch stop is planned. Pack a lunch or grab one on the way.')
+  if (places.some((p) => p.category === 'hike')) {
+    tips.push(`Sunset is at ${fmtTime(ctx.daylight.sunset)}. Carry a headlamp anyway.`)
+  }
+  if (sched.departMin < ctx.req.departMin) tips.push(`It leaves earlier than you asked (${fmtTime(sched.departMin)}) to fit the day into daylight.`)
+  if (sched.departMin > ctx.req.departMin) tips.push(`No need to rush: leaving at ${fmtTime(sched.departMin)} lines up with opening hours.`)
+  if (sched.returnMin > 21 * 60) tips.push(`A late return: you'd get home around ${fmtTime(sched.returnMin)}.`)
+
+  const region = REGION_BY_ID[anchor.region]
+  return {
+    id: `${source}-${places.map((p) => p.id).join('-')}`,
+    source,
+    title: extra?.title ?? `${region.name}: ${anchor.name}`,
+    summary: extra?.summary ?? describeStops(places),
+    regionIds,
+    departMin: sched.departMin,
+    returnMin: sched.returnMin,
+    homeLegMin: sched.homeLegMin,
+    totalDriveMin: sched.totalDriveMin,
+    stops: sched.stops,
+    reasons: [...new Set([...(extra?.reasons ?? []), ...reasons])].slice(0, 6),
+    warnings: [...new Set(warnings)],
+    tips: [...new Set([...(extra?.tips ?? []), ...tips])],
+    score: value,
+  }
+}
+
+const GROUP: Record<Category, string> = {
+  hike: 'outdoor', scenic: 'outdoor', coast: 'outdoor', winter: 'outdoor',
+  town: 'culture', museum: 'culture', historic: 'culture', event: 'event',
+  farm: 'food', maple: 'food', cheese: 'food', seafood: 'food', restaurant: 'food', brewery: 'food',
+}
+
+/** Up to `n` itineraries from the rules, each centered on a different region. */
+export function planWithRules(ctx: PlanContext, n = 3, exclude: Itinerary[] = []): Itinerary[] {
+  const all = [...ctx.scores.values()].sort((a, b) => b.score - a.score)
+  const anchors = all.filter((s) => ctx.req.focus === 'food' || !FOOD.includes(s.place.category)).slice(0, 30)
+  const candidates: { places: Place[]; sched: Schedule; value: number; anchor: Place }[] = []
+  for (const a of anchors) {
+    let best: { places: Place[]; sched: Schedule; value: number } | null = null
+    for (const set of combos(a.place, ctx)) {
+      const r = bestSchedule(set, ctx, a.place.id)
+      if (r && (!best || r.value > best.value)) best = { places: set, ...r }
+    }
+    if (best) candidates.push({ ...best, anchor: a.place })
+  }
+  candidates.sort((a, b) => b.value - a.value)
+
+  const chosen: typeof candidates = []
+  const usedRegions = new Set(exclude.flatMap((i) => i.regionIds.slice(0, 1)))
+  const usedPlaces = new Set(exclude.flatMap((i) => i.stops.map((s) => s.placeId)))
+  const usedGroups: string[] = []
+  const pick = (strictGroup: boolean) => {
+    for (const c of candidates) {
+      if (chosen.length + exclude.length >= n) return
+      if (chosen.includes(c)) continue
+      if (usedRegions.has(c.anchor.region)) continue
+      if (c.places.some((p) => usedPlaces.has(p.id))) continue
+      const g = GROUP[c.anchor.category]
+      if (strictGroup && usedGroups.filter((x) => x === g).length >= 2) continue
+      chosen.push(c)
+      usedRegions.add(c.anchor.region)
+      c.places.forEach((p) => usedPlaces.add(p.id))
+      usedGroups.push(g)
+    }
+  }
+  pick(true)
+  pick(false)
+  return chosen.map((c) => toItinerary(c.sched, ctx, c.value, 'rules'))
+}
+
+/** Build an itinerary from an ordered list of place ids (used for AI suggestions). */
+export function itineraryFromIds(ids: string[], ctx: PlanContext, extra: Parameters<typeof toItinerary>[4]): { itinerary: Itinerary | null; problem?: string } {
+  const places = ids.map((id) => PLACE_BY_ID[id]).filter(Boolean)
+  if (places.length === 0) return { itinerary: null, problem: 'No known places' }
+  const unavailable = places.find((p) => !ctx.scores.has(p.id))
+  if (unavailable) return { itinerary: null, problem: `${unavailable.name} isn't open or is too far away that day` }
+  const invalid = validSet(places)
+  if (invalid) return { itinerary: null, problem: invalid }
+  const anchorId = places[0].id
+  const r = bestSchedule(places, ctx, anchorId, true) ?? bestSchedule(places, ctx, anchorId)
+  if (!r) {
+    const s = schedule(places, ctx.req.departMin, ctx.daylight)
+    return { itinerary: null, problem: s.problems.join('; ') }
+  }
+  return { itinerary: toItinerary(r.sched, ctx, r.value, 'ai', extra) }
+}
