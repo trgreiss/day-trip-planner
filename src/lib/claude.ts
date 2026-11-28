@@ -42,7 +42,8 @@ How to plan:
 - Respect daylight: a hike must finish well before sunset.
 - Favor regions and places they haven't been to yet, but a great fit beats novelty.
 - The app works out drive times and the schedule itself, and checks it. Total driving is capped at 6 hours.
-- Be specific and warm in titles and summaries, and keep them short. Do not invent facts about places beyond what the candidate list says.`
+- Be specific and warm in titles and summaries, and keep them short. Do not invent facts about places beyond what the candidate list says.
+- When writing summaries, refer to the couple in second person (for example, "This is a new region for you.")`
 
 function candidateLines(ctx: PlanContext): string {
   const top = [...ctx.scores.values()].sort((a, b) => b.score - a.score).slice(0, 70)
