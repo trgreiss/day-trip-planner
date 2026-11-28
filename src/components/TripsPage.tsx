@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { PLACES, PLACE_BY_ID } from '../data/places'
 import { REGIONS, REGION_BY_ID } from '../data/regions'
+import type { Place } from '../data/types'
 import { type CustomPlace, newId, type Trip } from '../lib/storage'
 import { fmtDateLong, todayISO } from '../lib/time'
 
@@ -57,9 +58,9 @@ export default function TripsPage({ trips, onAdd, onUpdate, onDelete }: Props) {
             ))}
             {t.source === 'manual' && <span className="tag gold">Added by hand</span>}
           </div>
-          {(t.placeIds.length > 0 || t.customPlaces.length > 0) && (
+          {(t.placeIds.length > 0 || t.customPlaces.length > 0 || t.foundPlaces.length > 0) && (
             <div className="small">
-              {[...t.placeIds.map((id) => PLACE_BY_ID[id]?.name ?? id), ...t.customPlaces.map((c) => c.name)].join(' · ')}
+              {[...t.placeIds.map((id) => PLACE_BY_ID[id]?.name ?? id), ...t.foundPlaces.map((p) => p.name), ...t.customPlaces.map((c) => c.name)].join(' · ')}
             </div>
           )}
           {t.rating && (
@@ -93,9 +94,10 @@ function TripForm({ initial, onSave, onCancel }: { initial: Trip | null; onSave:
   const [title, setTitle] = useState(initial?.title ?? '')
   const [placeIds, setPlaceIds] = useState<string[]>(initial?.placeIds ?? [])
   const [custom, setCustom] = useState<CustomPlace[]>(initial?.customPlaces ?? [])
+  const [found, setFound] = useState<Place[]>(initial?.foundPlaces ?? [])
   const [extraRegions, setExtraRegions] = useState<string[]>(() => {
     if (!initial) return []
-    const derived = new Set([...initial.placeIds.map((id) => PLACE_BY_ID[id]?.region), ...initial.customPlaces.map((c) => c.regionId)])
+    const derived = new Set([...initial.placeIds.map((id) => PLACE_BY_ID[id]?.region), ...initial.customPlaces.map((c) => c.regionId), ...initial.foundPlaces.map((p) => p.region)])
     return initial.regionIds.filter((r) => !derived.has(r))
   })
   const [notes, setNotes] = useState(initial?.notes ?? '')
@@ -114,18 +116,19 @@ function TripForm({ initial, onSave, onCancel }: { initial: Trip | null; onSave:
   const toggle = (id: string) => setPlaceIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
 
   function submit() {
-    const regionIds = [...new Set([...placeIds.map((id) => PLACE_BY_ID[id].region), ...custom.map((c) => c.regionId), ...extraRegions])]
+    const regionIds = [...new Set([...placeIds.map((id) => PLACE_BY_ID[id].region), ...found.map((p) => p.region), ...custom.map((c) => c.regionId), ...extraRegions])]
     if (regionIds.length === 0) {
       setError('Pick at least one place or region so the trip shows up on your coverage map.')
       return
     }
-    const autoTitle = placeIds.length ? PLACE_BY_ID[placeIds[0]].name : custom[0]?.name ?? REGION_BY_ID[regionIds[0]].name
+    const autoTitle = placeIds.length ? PLACE_BY_ID[placeIds[0]].name : found[0]?.name ?? custom[0]?.name ?? REGION_BY_ID[regionIds[0]].name
     onSave({
       id: initial?.id ?? newId(),
       date,
       title: title.trim() || autoTitle,
       placeIds,
       customPlaces: custom,
+      foundPlaces: found,
       regionIds,
       notes: notes.trim(),
       rating,
@@ -162,6 +165,19 @@ function TripForm({ initial, onSave, onCancel }: { initial: Trip | null; onSave:
           ))}
         </div>
       </div>
+
+      {found.length > 0 && (
+        <div className="field">
+          <span className="label">Places Claude found</span>
+          <div className="chips">
+            {found.map((p) => (
+              <button key={p.id} className="chip" onClick={() => setFound((fs) => fs.filter((x) => x.id !== p.id))} aria-label={`Remove ${p.name}`}>
+                {p.name} · {REGION_BY_ID[p.region]?.name} ✕
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="field">
         <span className="label">Somewhere not on the list?</span>

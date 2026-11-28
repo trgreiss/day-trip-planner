@@ -69,7 +69,10 @@ describe('rule planner', () => {
           const place = PLACE_BY_ID[s.placeId]
           expect(place.driveMin).toBeLessThanOrEqual(ctx.capMin)
           expect(isAvailable(place, date)).toBe(true)
-          if (place.category === 'hike') expect(s.endMin).toBeLessThanOrEqual(ctx.daylight.sunset)
+          if (place.category === 'hike') {
+            expect(s.endMin).toBeLessThanOrEqual(ctx.daylight.sunset)
+            expect(s.startMin).toBeGreaterThanOrEqual(ctx.daylight.sunrise - 15)
+          }
         }
       }
     })
@@ -100,7 +103,7 @@ describe('rule planner', () => {
     const f = uniformForecast(date, {})
     const first = planWithRules(buildContext({ date, departMin: 480, focus: 'any' }, f, noHistory, null))
     const visited = first[0].stops.map((s) => s.placeId)
-    const history = buildHistory([{ id: 't', date: '2026-09-01', title: 'x', placeIds: visited, customPlaces: [], regionIds: first[0].regionIds, notes: '', rating: null, source: 'manual' }])
+    const history = buildHistory([{ id: 't', date: '2026-09-01', title: 'x', placeIds: visited, customPlaces: [], foundPlaces: [], regionIds: first[0].regionIds, notes: '', rating: null, source: 'manual' }])
     const second = planWithRules(buildContext({ date, departMin: 480, focus: 'any' }, f, history, null))
     expect(second[0].stops.map((s) => s.placeId)).not.toEqual(visited)
   })

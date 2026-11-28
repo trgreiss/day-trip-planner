@@ -4,11 +4,13 @@ import type { Place } from '../data/types'
 import type { Itinerary } from '../lib/plan-types'
 import { stopMinutes } from '../lib/scoring'
 import { newId, type Trip } from '../lib/storage'
-import { fmtDuration, fmtTime } from '../lib/time'
+import { fmtDuration, fmtTime, hhmmToMin } from '../lib/time'
 import { FORECAST_CACHE_KEY, type Forecast, weatherFor, weatherLine } from '../lib/weather'
 
 export function placeLink(p: Place): string {
-  return p.url ?? `https://www.google.com/search?q=${encodeURIComponent(`${p.name} ${p.state}`)}`
+  // Found places link to a search: their source link is shown separately.
+  if (p.source === 'claude') return `https://www.google.com/search?q=${encodeURIComponent(`${p.name} ${p.state}`)}`
+  return p.url ??`https://www.google.com/search?q=${encodeURIComponent(`${p.name} ${p.state}`)}`
 }
 
 function mapsLink(places: Place[]): string {
@@ -37,7 +39,7 @@ interface Props {
 }
 
 export default function ItineraryCard({ itinerary: it, rank, date, saved, onSaveTrip }: Props) {
-  const places = it.stops.map((s) => PLACE_BY_ID[s.placeId])
+  const places = it.stops.map((s) => s.place ?? PLACE_BY_ID[s.placeId])
   const regionNames = it.regionIds.map((r) => REGION_BY_ID[r].name)
 
   const forecast = readCachedForecast()
@@ -47,8 +49,9 @@ export default function ItineraryCard({ itinerary: it, rank, date, saved, onSave
       id: newId(),
       date,
       title: it.title,
-      placeIds: places.map((p) => p.id),
+      placeIds: places.filter((p) => p.source !== 'claude').map((p) => p.id),
       customPlaces: [],
+      foundPlaces: places.filter((p) => p.source === 'claude'),
       regionIds: it.regionIds,
       notes: '',
       rating: null,
@@ -110,6 +113,12 @@ export default function ItineraryCard({ itinerary: it, rank, date, saved, onSave
                 <p className="desc">{p.description}</p>
                 <div className="meta">
                   <span className="tag">{CATEGORY_LABEL[p.category]}</span>
+                  {p.source === 'claude' && <span className="tag maple">Found by Claude</span>}
+                  {p.source === 'claude' && p.open && (
+                    <span className="muted small">
+                      Open {fmtTime(hhmmToMin(p.open))}–{p.close ? fmtTime(hhmmToMin(p.close)) : '?'}
+                    </span>
+                  )}
                   {p.hike && (
                     <span className="tag gold">
                       {p.hike.miles} mi · {p.hike.gainFt.toLocaleString()} ft climb · about {fmtDuration(stopMinutes(p))}
@@ -118,6 +127,21 @@ export default function ItineraryCard({ itinerary: it, rank, date, saved, onSave
                   {w && p.setting !== 'indoor' && <span className="muted small">{weatherLine(w)}</span>}
                 </div>
                 {s.note && <div className="muted small">{s.note}</div>}
+                {p.source === 'claude' && p.verified && (
+                  <div className="muted small">
+                    Checked online: {p.verified}
+                    {p.url && (
+                      <>
+                        {' '}
+                        (
+                        <a href={p.url} target="_blank" rel="noreferrer">
+                          source
+                        </a>
+                        )
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </li>
           )

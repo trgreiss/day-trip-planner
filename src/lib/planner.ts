@@ -2,19 +2,23 @@ import { PLACES, PLACE_BY_ID } from '../data/places'
 import { HOME, REGION_BY_ID } from '../data/regions'
 import type { Category, Place } from '../data/types'
 import { type Daylight, getDaylight, maxOneWayMinutes } from './daylight'
-import { legMinutes } from './geo'
+import { haversineMi, legMinutes } from './geo'
 import type { Itinerary, PlanRequest } from './plan-types'
 import { permutations, type Schedule, schedule } from './schedule'
 import { FOOD, HOME_REGION, type History, isAvailable, type PlaceScore, scorePlace } from './scoring'
-import { fmtTime } from './time'
+import { fmtTime, hhmmToMin } from './time'
 import type { Forecast } from './weather'
 
 export interface PlanContext {
   req: PlanRequest
   daylight: Daylight
   capMin: number
+  /** Curated places that are open and within reach on the date. */
   scores: Map<string, PlaceScore>
+  /** Scores for off-list places Claude proposed (kept apart so the rule planner never picks them up). */
+  extraScores: Map<string, PlaceScore>
   history: History
+  forecast: Forecast | null
 }
 
 export function buildContext(req: PlanRequest, forecast: Forecast | null, history: History, capOverride: number | null): PlanContext {
@@ -25,7 +29,38 @@ export function buildContext(req: PlanRequest, forecast: Forecast | null, histor
     if (p.driveMin > capMin || !isAvailable(p, req.date)) continue
     scores.set(p.id, scorePlace(p, req.date, req.focus, forecast, history))
   }
-  return { req, daylight, capMin, scores, history }
+  return { req, daylight, capMin, scores, extraScores: new Map(), history, forecast }
+}
+
+export function getScore(ctx: PlanContext, id: string): PlaceScore | undefined {
+  return ctx.scores.get(id) ?? ctx.extraScores.get(id)
+}
+
+// Typical minutes per straight-line mile from Lebanon, learned from the curated drive times.
+let minutesPerMile: number | null = null
+/** Estimated one-way drive from home, in minutes, for any point. */
+export function homeDriveEstimate(lat: number, lon: number): number {
+  if (minutesPerMile === null) {
+    const ratios = PLACES.map((p) => p.driveMin / Math.max(5, haversineMi(HOME.lat, HOME.lon, p.lat, p.lon))).sort((a, b) => a - b)
+    minutesPerMile = ratios[Math.floor(ratios.length * 0.6)] // a bit above the median: err on the slow side
+  }
+  return Math.round(haversineMi(HOME.lat, HOME.lon, lat, lon) * minutesPerMile + 5)
+}
+
+const NEW_ENGLAND = { minLat: 40.9, maxLat: 47.5, minLon: -73.75, maxLon: -66.9 }
+
+/** Problems with a place Claude proposed from the web, or null if it is usable. Fills in a cautious drive time. */
+export function checkFoundPlace(p: Place, ctx: PlanContext): string | null {
+  if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return `${p.name}: missing coordinates`
+  if (p.lat < NEW_ENGLAND.minLat || p.lat > NEW_ENGLAND.maxLat || p.lon < NEW_ENGLAND.minLon || p.lon > NEW_ENGLAND.maxLon) {
+    return `${p.name}: its coordinates (${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}) are outside New England`
+  }
+  if (!REGION_BY_ID[p.region]) return `${p.name}: unknown region "${p.region}"`
+  // Use the slower of Claude's estimate and ours.
+  p.driveMin = Math.max(p.driveMin || 0, homeDriveEstimate(p.lat, p.lon))
+  if (p.driveMin > ctx.capMin) return `${p.name}: about ${p.driveMin} minutes each way, beyond today's ${ctx.capMin}-minute reach`
+  if (p.open && p.close && hhmmToMin(p.close) <= hhmmToMin(p.open)) return `${p.name}: closing time is before opening time`
+  return null
 }
 
 const MEAL_TAGS = ['breakfast', 'lunch', 'dinner']
@@ -51,9 +86,9 @@ function evaluate(s: Schedule, ctx: PlanContext, anchorId: string): number {
   let v = 0
   const mealStarts: number[] = []
   for (const st of s.stops) {
-    const sc = ctx.scores.get(st.placeId)?.score ?? 0
+    const sc = getScore(ctx, st.placeId)?.score ?? 0
     v += st.placeId === anchorId ? sc : sc * 0.55
-    const p = PLACE_BY_ID[st.placeId]
+    const p = st.place ?? PLACE_BY_ID[st.placeId]
     if (isMeal(p)) {
       const t = st.startMin
       mealStarts.push(t)
@@ -163,15 +198,15 @@ export function describeStops(places: Place[]): string {
 
 /** Turn a schedule into an itinerary with reasons, warnings and tips. */
 export function toItinerary(sched: Schedule, ctx: PlanContext, value: number, source: 'rules' | 'ai', extra?: { title?: string; summary?: string; reasons?: string[]; tips?: string[] }): Itinerary {
-  const places = sched.stops.map((s) => PLACE_BY_ID[s.placeId])
-  const score = (p: Place) => ctx.scores.get(p.id)?.score ?? 0
+  const places = sched.stops.map((s) => s.place ?? PLACE_BY_ID[s.placeId])
+  const score = (p: Place) => getScore(ctx, p.id)?.score ?? 0
   const sights = places.filter((p) => !FOOD.includes(p.category))
   const anchor = (sights.length ? sights : places).reduce((a, b) => (score(b) > score(a) ? b : a))
   const regionIds = [...new Set(places.map((p) => p.region))]
   const reasons: string[] = []
   const warnings: string[] = []
   for (const p of places) {
-    const sc = ctx.scores.get(p.id)
+    const sc = getScore(ctx, p.id)
     sc?.reasons.forEach((r) => reasons.push(r.includes('weather') || r.includes('wet') ? `${r} (${p.name})` : r))
     sc?.warnings.forEach((w) => warnings.push(`${p.name}: ${w}`))
     if (ctx.history.visitedPlaces.has(p.id)) warnings.push(`You've been to ${p.name} before.`)
@@ -253,12 +288,27 @@ export function planWithRules(ctx: PlanContext, n = 3, exclude: Itinerary[] = []
   return chosen.map((c) => toItinerary(c.sched, ctx, c.value, 'rules'))
 }
 
-/** Build an itinerary from an ordered list of place ids (used for AI suggestions). */
+/** Build an itinerary from an ordered list of place ids. */
 export function itineraryFromIds(ids: string[], ctx: PlanContext, extra: Parameters<typeof toItinerary>[4]): { itinerary: Itinerary | null; problem?: string } {
-  const places = ids.map((id) => PLACE_BY_ID[id]).filter(Boolean)
-  if (places.length === 0) return { itinerary: null, problem: 'No known places' }
-  const unavailable = places.find((p) => !ctx.scores.has(p.id))
-  if (unavailable) return { itinerary: null, problem: `${unavailable.name} isn't open or is too far away that day` }
+  return itineraryFromPlaces(ids.map((id) => PLACE_BY_ID[id]).filter(Boolean), ctx, extra)
+}
+
+/**
+ * Build and check an itinerary from places in visiting order. Curated places must be open and in
+ * reach that day; off-list places (source 'claude') go through checkFoundPlace. Every plan, whoever
+ * proposed it, must pass the same schedule rules.
+ */
+export function itineraryFromPlaces(places: Place[], ctx: PlanContext, extra: Parameters<typeof toItinerary>[4]): { itinerary: Itinerary | null; problem?: string } {
+  if (places.length === 0) return { itinerary: null, problem: 'No stops' }
+  for (const p of places) {
+    if (p.source === 'claude') {
+      const problem = checkFoundPlace(p, ctx)
+      if (problem) return { itinerary: null, problem }
+      ctx.extraScores.set(p.id, scorePlace(p, ctx.req.date, ctx.req.focus, ctx.forecast, ctx.history))
+    } else if (!ctx.scores.has(p.id)) {
+      return { itinerary: null, problem: `${p.name} isn't open or is too far away that day` }
+    }
+  }
   const invalid = validSet(places)
   if (invalid) return { itinerary: null, problem: invalid }
   const anchorId = places[0].id

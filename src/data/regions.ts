@@ -41,3 +41,11 @@ export const REGIONS: Region[] = [
 ]
 
 export const REGION_BY_ID: Record<string, Region> = Object.fromEntries(REGIONS.map((r) => [r.id, r]))
+
+/** Region ids are stored in saved trips, so they are permanent. Map retired ids here. */
+export const REGION_ID_ALIASES: Record<string, string> = {}
+
+export function resolveRegionId(id: string): string | null {
+  const current = REGION_ID_ALIASES[id] ?? id
+  return REGION_BY_ID[current] ? current : null
+}

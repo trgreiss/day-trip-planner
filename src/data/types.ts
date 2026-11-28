@@ -54,6 +54,10 @@ export interface Place {
   /** Caveats shown to the user (seasonal roads, reservations, dates vary). */
   note?: string
   url?: string
+  /** 'claude' for places Claude found on the web rather than the curated list. Omitted means curated. */
+  source?: 'curated' | 'claude'
+  /** For Claude-found places: what was checked online (hours, dates). */
+  verified?: string
 }
 
 export interface Region {

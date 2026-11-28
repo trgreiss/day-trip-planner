@@ -1,3 +1,5 @@
+import type { Place } from '../data/types'
+
 export type Focus = 'any' | 'outdoors' | 'food' | 'towns' | 'events'
 
 export interface PlanRequest {
@@ -8,6 +10,8 @@ export interface PlanRequest {
 
 export interface ScheduledStop {
   placeId: string
+  /** Snapshot of the place, so saved itineraries survive changes to the curated list. Missing on itineraries saved before schema 2. */
+  place?: Place
   legMin: number // drive from the previous stop (or home)
   arriveMin: number
   startMin: number

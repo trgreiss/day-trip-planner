@@ -45,6 +45,7 @@ export default function PlanPage({ settings, trips, onSaveTrip }: Props) {
   const [plans, setPlans] = useState<Itinerary[] | null>(null)
   const [plannedFor, setPlannedFor] = useState<string>('')
   const [notices, setNotices] = useState<{ text: string; error?: boolean }[]>([])
+  const [progress, setProgress] = useState<string[]>([])
 
   const daylight = useMemo(() => getDaylight(date, HOME.lat, HOME.lon), [date])
   const reach = maxOneWayMinutes(daylight.hours, settings.maxOneWayOverride)
@@ -69,10 +70,13 @@ export default function PlanPage({ settings, trips, onSaveTrip }: Props) {
     if (settings.useAI && settings.apiKey) {
       // The SDK is only downloaded once someone actually uses the AI planner.
       const { friendlyError, planWithClaude } = await import('../lib/claude')
+      setProgress(['Claude is looking at the weather, daylight and ideas for the day…'])
       try {
-        const ai = await planWithClaude(ctx, trips, settings.apiKey, settings.model)
+        const ai = await planWithClaude(ctx, trips, settings.apiKey, settings.model, (p) =>
+          setProgress((ps) => [...ps, p.kind === 'search' ? `Searched the web: “${p.query}”` : p.text]),
+        )
         result = ai.itineraries
-        if (ai.rejected.length) notes.push({ text: `I swapped out ${ai.rejected.length} of Claude's ideas that didn't pass the checks (${ai.rejected.join('; ')}).` })
+        if (ai.rejected.length) notes.push({ text: `Replaced ${ai.rejected.length} of Claude's ideas with built-in plans because they didn't pass the checks: ${ai.rejected.join('; ')}.` })
       } catch (e) {
         notes.push({ text: `The AI planner didn't work this time, so these plans come from the built-in rules. ${friendlyError(e)}`, error: true })
       }
@@ -84,6 +88,7 @@ export default function PlanPage({ settings, trips, onSaveTrip }: Props) {
     setPlans(result)
     setPlannedFor(date)
     setNotices(notes)
+    setProgress([])
     setBusy(false)
   }
 
@@ -155,6 +160,20 @@ export default function PlanPage({ settings, trips, onSaveTrip }: Props) {
       </section>
 
       <div aria-live="polite" className="stack">
+        {busy && progress.length > 0 && (
+          <div className="card small">
+            <div className="label" style={{ marginBottom: 6 }}>
+              Working on it · this can take a minute or two
+            </div>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {progress.slice(-8).map((p, i) => (
+                <li key={i} className={i === Math.min(progress.length, 8) - 1 ? '' : 'muted'}>
+                  {p}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {notices.map((n, i) => (
           <div key={i} className={n.error ? 'notice error' : 'notice'}>
             {n.text}

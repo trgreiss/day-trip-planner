@@ -12,6 +12,7 @@ export default function MapPage({ trips }: { trips: Trip[] }) {
   const h = buildHistory(trips)
   const visitedRegions = REGIONS.filter((r) => h.regionVisits[r.id])
   const visitedPlaces = [...h.visitedPlaces].map((id) => PLACE_BY_ID[id]).filter(Boolean)
+  const foundPlaces = [...new Map(trips.flatMap((t) => t.foundPlaces).map((p) => [p.id, p])).values()]
   const states = Object.keys(STATE_NAMES) as StateCode[]
   const toExplore = REGIONS.filter((r) => !h.regionVisits[r.id])
 
@@ -31,6 +32,12 @@ export default function MapPage({ trips }: { trips: Trip[] }) {
           </div>
           <div className="muted small">places from the list</div>
         </div>
+        {foundPlaces.length > 0 && (
+          <div>
+            <div className="big">{foundPlaces.length}</div>
+            <div className="muted small">places Claude found</div>
+          </div>
+        )}
         <div>
           <div className="big">{trips.length}</div>
           <div className="muted small">trips logged</div>
@@ -62,6 +69,11 @@ export default function MapPage({ trips }: { trips: Trip[] }) {
               <Tooltip>{p.name}</Tooltip>
             </CircleMarker>
           ))}
+          {foundPlaces.map((p) => (
+            <CircleMarker key={p.id} center={[p.lat, p.lon]} radius={5} pathOptions={{ color: '#fff', weight: 1.5, fillColor: '#b7862c', fillOpacity: 1 }}>
+              <Tooltip>{p.name} (found by Claude)</Tooltip>
+            </CircleMarker>
+          ))}
           <CircleMarker center={[HOME.lat, HOME.lon]} radius={7} pathOptions={{ color: '#fff', weight: 2, fillColor: '#b7862c', fillOpacity: 1 }}>
             <Tooltip permanent direction="right">
               Home
@@ -70,7 +82,7 @@ export default function MapPage({ trips }: { trips: Trip[] }) {
         </MapContainer>
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        Green circles are regions you've visited; red dots are places from the list you've been to.
+        Green circles are regions you've visited. Red dots are places from the list you've been to; gold dots are places Claude found.
       </p>
 
       <section className="card">

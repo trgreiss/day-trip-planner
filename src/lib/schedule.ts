@@ -54,6 +54,7 @@ export function schedule(order: Place[], departMin: number, daylight: Daylight):
         // A wider margin in the cold months, when dark comes fast and mistakes cost more.
         const margin = daylight.hours < 11 ? 45 : 15
         if (end > daylight.sunset - margin) problems.push(`${p.name} would end too close to dark (sunset ${fmtTime(daylight.sunset)})`)
+        if (start < daylight.sunrise - 15) problems.push(`${p.name} would start before first light (sunrise ${fmtTime(daylight.sunrise)})`)
       } else if (start > daylight.sunset - 20) {
         problems.push(`${p.name} would be after sunset`)
       } else if (end > daylight.dusk) {
@@ -61,7 +62,7 @@ export function schedule(order: Place[], departMin: number, daylight: Daylight):
         note = 'Cut short at dusk'
       }
     }
-    stops.push({ placeId: p.id, legMin: leg, arriveMin: arrive, startMin: start, endMin: end, note })
+    stops.push({ placeId: p.id, place: p, legMin: leg, arriveMin: arrive, startMin: start, endMin: end, note })
     t = end
     prev = p
   }

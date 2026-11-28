@@ -46,6 +46,7 @@ export function buildHistory(trips: Trip[]): History {
   const statesVisited = new Set<string>()
   for (const t of trips) {
     t.placeIds.forEach((id) => visitedPlaces.add(id))
+    ;(t.foundPlaces ?? []).forEach((p) => visitedPlaces.add(p.id))
     for (const r of new Set(t.regionIds)) {
       regionVisits[r] = (regionVisits[r] ?? 0) + 1
       const st = REGION_BY_ID[r]?.state
@@ -85,7 +86,9 @@ export function hikeMinutes(p: Place): number {
 }
 
 export function stopMinutes(p: Place): number {
-  return p.hike && p.category === 'hike' ? hikeMinutes(p) : p.durationMin
+  if (!(p.hike && p.category === 'hike')) return p.durationMin
+  // For hikes Claude found, trust whichever estimate is longer.
+  return p.source === 'claude' ? Math.max(hikeMinutes(p), p.durationMin) : hikeMinutes(p)
 }
 
 export interface PlaceScore {
