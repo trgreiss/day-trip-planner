@@ -6,6 +6,8 @@ export interface PlanRequest {
   date: string // ISO
   departMin: number
   focus: Focus
+  /** Places, towns or areas the user wants the day built around. */
+  destinations?: string[]
 }
 
 export interface ScheduledStop {

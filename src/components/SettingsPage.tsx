@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { normalizePlanSets, type PlanSet } from '../lib/plan-history'
 import { exportData, MODELS, parseImport, type Settings, type Trip } from '../lib/storage'
 
 interface Props {
@@ -6,6 +7,8 @@ interface Props {
   onChange: (s: Settings) => void
   trips: Trip[]
   onReplaceTrips: (t: Trip[]) => void
+  planSets: PlanSet[]
+  onReplacePlanSets: (p: PlanSet[]) => void
 }
 
 const REACH = [
@@ -16,14 +19,14 @@ const REACH = [
   { v: 180, label: '3 hours' },
 ]
 
-export default function SettingsPage({ settings, onChange, trips, onReplaceTrips }: Props) {
+export default function SettingsPage({ settings, onChange, trips, onReplaceTrips, planSets, onReplacePlanSets }: Props) {
   const [showKey, setShowKey] = useState(false)
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v })
 
   function download() {
-    const blob = new Blob([exportData(trips, settings)], { type: 'application/json' })
+    const blob = new Blob([exportData(trips, settings, planSets)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = `day-trips-backup-${new Date().toISOString().slice(0, 10)}.json`
@@ -33,12 +36,15 @@ export default function SettingsPage({ settings, onChange, trips, onReplaceTrips
 
   async function restore(file: File) {
     try {
-      const { trips: imported, settings: s } = parseImport(await file.text())
+      const { trips: imported, settings: s, plans } = parseImport(await file.text())
       const existing = new Set(trips.map((t) => t.id))
       const merged = [...trips, ...imported.filter((t) => !existing.has(t.id))]
       onReplaceTrips(merged)
+      const havePlans = new Set(planSets.map((p) => p.id))
+      const newPlans = normalizePlanSets(plans).filter((p) => !havePlans.has(p.id))
+      if (newPlans.length) onReplacePlanSets(normalizePlanSets([...planSets, ...newPlans]))
       if (s) onChange({ ...settings, ...s, apiKey: settings.apiKey })
-      setMsg({ text: `Imported ${merged.length - trips.length} trips.` })
+      setMsg({ text: `Imported ${merged.length - trips.length} trips${newPlans.length ? ` and ${newPlans.length} saved plans` : ''}.` })
     } catch (e) {
       setMsg({ text: e instanceof Error ? e.message : 'That file could not be read.', error: true })
     }

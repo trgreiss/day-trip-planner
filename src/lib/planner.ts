@@ -1,5 +1,5 @@
 import { PLACES, PLACE_BY_ID } from '../data/places'
-import { HOME, REGION_BY_ID } from '../data/regions'
+import { HOME, REGIONS, REGION_BY_ID } from '../data/regions'
 import type { Category, Place } from '../data/types'
 import { type Daylight, getDaylight, maxOneWayMinutes } from './daylight'
 import { haversineMi, legMinutes } from './geo'
@@ -19,17 +19,87 @@ export interface PlanContext {
   extraScores: Map<string, PlaceScore>
   history: History
   forecast: Forecast | null
+  /** Set when the user asked for specific destinations. */
+  destinations: DestinationMatch | null
 }
+
+export interface DestinationMatch {
+  terms: string[]
+  /** Curated places that match a term by name. */
+  placeIds: Set<string>
+  /** Regions that match a term by name (e.g. "Stowe", "Berkshires", "White Mountains"). */
+  regionIds: Set<string>
+  /** Terms that matched nothing in the curated list. */
+  unmatched: string[]
+}
+
+const norm = (s: string) =>
+  ` ${s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/\bmt\.?\b/g, 'mount')
+    .replace(/\bst\.?\b/g, 'saint')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()} `
+
+/** Match free-text destinations against curated place and region names. */
+export function matchDestinations(terms: string[]): DestinationMatch {
+  const placeIds = new Set<string>()
+  const regionIds = new Set<string>()
+  const unmatched: string[] = []
+  for (const term of terms) {
+    const t = norm(term)
+    if (t.trim().length < 3) continue
+    let hit = false
+    for (const p of PLACES) {
+      const n = norm(p.name)
+      // Whole-word containment either way: "Monadnock" matches "Mount Monadnock (White Dot–White Cross)".
+      if (n.includes(t) || (n.trim().length >= 6 && t.includes(n))) {
+        placeIds.add(p.id)
+        hit = true
+      }
+    }
+    for (const r of REGIONS) {
+      if (norm(r.name).includes(t)) {
+        regionIds.add(r.id)
+        hit = true
+      }
+    }
+    if (!hit) unmatched.push(term)
+  }
+  return { terms, placeIds, regionIds, unmatched }
+}
+
+/** The longest one-way drive the planner will ever propose (half of the 6-hour daily cap). */
+export const ABSOLUTE_MAX_ONE_WAY = 180
 
 export function buildContext(req: PlanRequest, forecast: Forecast | null, history: History, capOverride: number | null): PlanContext {
   const daylight = getDaylight(req.date, HOME.lat, HOME.lon)
-  const capMin = maxOneWayMinutes(daylight.hours, capOverride)
+  const terms = (req.destinations ?? []).filter((d) => d.trim())
+  const destinations = terms.length ? matchDestinations(terms) : null
+  // Named destinations override the seasonal reach preference; the 6-hour driving cap still applies.
+  const capMin = destinations ? ABSOLUTE_MAX_ONE_WAY : maxOneWayMinutes(daylight.hours, capOverride)
   const scores = new Map<string, PlaceScore>()
   for (const p of PLACES) {
     if (p.driveMin > capMin || !isAvailable(p, req.date)) continue
-    scores.set(p.id, scorePlace(p, req.date, req.focus, forecast, history))
+    const s = scorePlace(p, req.date, req.focus, forecast, history)
+    if (destinations?.placeIds.has(p.id)) {
+      s.score *= 3
+      s.reasons.unshift('One of your destinations')
+    } else if (destinations?.regionIds.has(p.region)) {
+      s.score *= 1.5
+    }
+    scores.set(p.id, s)
   }
-  return { req, daylight, capMin, scores, extraScores: new Map(), history, forecast }
+  return { req, daylight, capMin, scores, extraScores: new Map(), history, forecast, destinations }
+}
+
+/** Destination places that exist in the curated list but can't be visited on this date. */
+export function unavailableDestinations(ctx: PlanContext): Place[] {
+  if (!ctx.destinations) return []
+  return [...ctx.destinations.placeIds].filter((id) => !ctx.scores.has(id)).map((id) => PLACE_BY_ID[id])
 }
 
 export function getScore(ctx: PlanContext, id: string): PlaceScore | undefined {
@@ -252,40 +322,72 @@ const GROUP: Record<Category, string> = {
 
 /** Up to `n` itineraries from the rules, each centered on a different region. */
 export function planWithRules(ctx: PlanContext, n = 3, exclude: Itinerary[] = []): Itinerary[] {
+  const dest = ctx.destinations
   const all = [...ctx.scores.values()].sort((a, b) => b.score - a.score)
-  const anchors = all.filter((s) => ctx.req.focus === 'food' || !FOOD.includes(s.place.category)).slice(0, 30)
+  const destAnchors = dest
+    ? all.filter((s) => dest.placeIds.has(s.place.id) || (dest.regionIds.has(s.place.region) && !FOOD.includes(s.place.category))).slice(0, 15)
+    : []
+  // Destination mode only when at least one destination can actually be visited that day.
+  const focused = destAnchors.length > 0
+  const anchors = focused ? destAnchors : all.filter((s) => ctx.req.focus === 'food' || !FOOD.includes(s.place.category)).slice(0, 30)
+
   const candidates: { places: Place[]; sched: Schedule; value: number; anchor: Place }[] = []
   for (const a of anchors) {
-    let best: { places: Place[]; sched: Schedule; value: number } | null = null
+    const options: { places: Place[]; sched: Schedule; value: number }[] = []
     for (const set of combos(a.place, ctx)) {
       const r = bestSchedule(set, ctx, a.place.id)
-      if (r && (!best || r.value > best.value)) best = { places: set, ...r }
+      if (r) options.push({ places: set, ...r })
     }
-    if (best) candidates.push({ ...best, anchor: a.place })
+    options.sort((x, y) => y.value - x.value)
+    // Around a destination, keep several variations; otherwise just the best day per anchor.
+    for (const o of options.slice(0, focused ? 4 : 1)) candidates.push({ ...o, anchor: a.place })
   }
   candidates.sort((a, b) => b.value - a.value)
 
   const chosen: typeof candidates = []
   const usedRegions = new Set(exclude.flatMap((i) => i.regionIds.slice(0, 1)))
   const usedPlaces = new Set(exclude.flatMap((i) => i.stops.map((s) => s.placeId)))
+  const usedSets = new Set(exclude.map((i) => i.stops.map((s) => s.placeId).sort().join('|')))
   const usedGroups: string[] = []
-  const pick = (strictGroup: boolean) => {
+  const isDest = (p: Place) => !!dest && (dest.placeIds.has(p.id) || dest.regionIds.has(p.region))
+  const pick = (strict: boolean) => {
     for (const c of candidates) {
       if (chosen.length + exclude.length >= n) return
       if (chosen.includes(c)) continue
-      if (usedRegions.has(c.anchor.region)) continue
-      if (c.places.some((p) => usedPlaces.has(p.id))) continue
-      const g = GROUP[c.anchor.category]
-      if (strictGroup && usedGroups.filter((x) => x === g).length >= 2) continue
+      const key = c.places.map((p) => p.id).sort().join('|')
+      if (usedSets.has(key)) continue
+      if (focused) {
+        // Options may share a destination, but should otherwise be different days: first try for
+        // a different main stop and at most one stop in common with the options already chosen.
+        if (strict) {
+          if (chosen.some((x) => x.anchor.id === c.anchor.id)) continue
+          const shared = c.places.filter((p) => usedPlaces.has(p.id)).length
+          const sharedNonDest = c.places.filter((p) => !isDest(p) && usedPlaces.has(p.id)).length
+          if (shared > 1 || sharedNonDest > 0) continue
+        }
+      } else {
+        if (usedRegions.has(c.anchor.region)) continue
+        if (c.places.some((p) => usedPlaces.has(p.id))) continue
+        const g = GROUP[c.anchor.category]
+        if (strict && usedGroups.filter((x) => x === g).length >= 2) continue
+        usedGroups.push(g)
+      }
       chosen.push(c)
+      usedSets.add(key)
       usedRegions.add(c.anchor.region)
       c.places.forEach((p) => usedPlaces.add(p.id))
-      usedGroups.push(g)
     }
   }
   pick(true)
   pick(false)
-  return chosen.map((c) => toItinerary(c.sched, ctx, c.value, 'rules'))
+  const out = chosen.map((c) => toItinerary(c.sched, ctx, c.value, 'rules'))
+  // Options built around the same place get the same title; tell them apart by another stop.
+  out.forEach((it, i) => {
+    if (!out.some((o, j) => j !== i && o.title === it.title)) return
+    const other = it.stops.map((s) => s.place ?? PLACE_BY_ID[s.placeId]).find((p) => !it.title.includes(p.name))
+    if (other) it.title = `${it.title} + ${other.name}`
+  })
+  return out
 }
 
 /** Build an itinerary from an ordered list of place ids. */

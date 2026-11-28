@@ -219,6 +219,24 @@ describe('the Claude planning loop', () => {
     expect(result.itineraries).toHaveLength(3)
   })
 
+  it('with named destinations, tells Claude about them and allows plans in the same region', async () => {
+    const ctx = buildContext({ date: DATE, departMin: 480, focus: 'any', destinations: ['Woodstock', 'Narnia'] }, forecast(), buildHistory([]), null)
+    const plans = [
+      itin('Wassail day', [curated('woodstock-wassail'), found({ name: 'Village Lunch Spot', open: '11:00', close: '20:00' })]),
+      itin('Woodstock farms', [curated('billings-farm'), curated('sugarbush-farm')]),
+      itin('Woodstock and Quechee', [curated('woodstock-village'), curated('vins')]),
+    ]
+    const { client, requests } = fakeClient([{ stop_reason: 'tool_use', content: [submit(plans)] }])
+    const result = await planWithClaude(ctx, [], 'k', 'claude-sonnet-5-5', () => {}, client)
+    expect(result.itineraries).toHaveLength(3)
+    expect(new Set(result.itineraries.map((i) => i.regionIds[0]))).toEqual(new Set(['woodstock']))
+    const prompt = requests[0].messages[0].content as string
+    expect(prompt).toContain('built around: "Woodstock", "Narnia"')
+    expect(prompt).toContain('Not in the curated list (find them online): "Narnia"')
+    expect(prompt).toContain('woodstock-village (Woodstock Village)')
+    expect(prompt).toContain('extended to 180 minutes')
+  })
+
   it('throws on a refusal so the app falls back to the rules', async () => {
     await expect(run([{ stop_reason: 'refusal', content: [] }])).rejects.toThrow(/declined/)
   })

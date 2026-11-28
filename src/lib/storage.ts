@@ -98,7 +98,7 @@ function normalizeFoundPlace(raw: unknown): Place | null {
   }
 }
 
-function normalizeItinerary(raw: unknown): Itinerary | undefined {
+export function normalizeItinerary(raw: unknown): Itinerary | undefined {
   const it = raw as Partial<Itinerary> | null
   if (!it || !Array.isArray(it.stops)) return undefined
   const stops = it.stops
@@ -202,14 +202,14 @@ export function saveTrips(trips: Trip[]) {
 }
 
 /** Backup file. The API key is never included. */
-export function exportData(trips: Trip[], settings: Settings): string {
+export function exportData(trips: Trip[], settings: Settings, plans: unknown[] = []): string {
   const { apiKey: _omit, ...safe } = settings
   void _omit
-  return JSON.stringify({ app: 'day-trip-planner', version: SCHEMA_VERSION, exportedAt: new Date().toISOString(), trips, settings: safe }, null, 2)
+  return JSON.stringify({ app: 'day-trip-planner', version: SCHEMA_VERSION, exportedAt: new Date().toISOString(), trips, settings: safe, plans }, null, 2)
 }
 
-/** Accepts backups from any schema version. */
-export function parseImport(text: string): { trips: Trip[]; settings?: Partial<Settings> } {
+/** Accepts backups from any schema version. `plans` is raw (normalize with normalizePlanSets); older backups have none. */
+export function parseImport(text: string): { trips: Trip[]; settings?: Partial<Settings>; plans: unknown[] } {
   const data = JSON.parse(text)
   if (!data || data.app !== 'day-trip-planner' || !Array.isArray(data.trips)) {
     throw new Error("This doesn't look like a Day Trip Planner backup file.")
@@ -217,7 +217,7 @@ export function parseImport(text: string): { trips: Trip[]; settings?: Partial<S
   if (typeof data.version === 'number' && data.version > SCHEMA_VERSION) {
     throw new Error('This backup is from a newer version of the app. Reload the page to update, then try again.')
   }
-  return { trips: normalizeTrips(data.trips), settings: data.settings }
+  return { trips: normalizeTrips(data.trips), settings: data.settings, plans: Array.isArray(data.plans) ? data.plans : [] }
 }
 
 export function newId(): string {

@@ -4,7 +4,7 @@ import { PLACE_BY_ID, resolvePlaceId } from '../data/places'
 import { REGIONS, REGION_BY_ID } from '../data/regions'
 import type { Category, Place, StateCode } from '../data/types'
 import type { Itinerary } from './plan-types'
-import { itineraryFromPlaces, type PlanContext } from './planner'
+import { itineraryFromPlaces, type PlanContext, unavailableDestinations } from './planner'
 import { hikeMinutes } from './scoring'
 import { type Trip, tripPlaces } from './storage'
 import { fmtDateLong, fmtTime } from './time'
@@ -73,7 +73,7 @@ const SUBMIT_TOOL = {
     properties: {
       itineraries: {
         type: 'array',
-        description: 'Exactly 3, each centered on a different region',
+        description: 'Exactly 3 itineraries',
         items: {
           type: 'object',
           additionalProperties: false,
@@ -175,7 +175,7 @@ You get a list of curated ideas the app already knows are in season and in reach
 Use web search to check anything you're not sure of: that a place is open on that date and its hours that day, and this year's dates for events. Don't use a place or event you couldn't confirm is open or happening on that date, unless it's always accessible (a trail, a scenic road, a town). Be efficient: about 10 searches in total is plenty, and curated places rarely need checking except around holidays or seasonal openings and closings.
 
 How to plan:
-- Give exactly 3 itineraries, each centered on a different region, and make them different in character (for example, a hike day, a towns-and-food day and an event day).
+- Give exactly 3 itineraries, each centered on a different region (unless they named destinations; see the request), and make them different in character (for example, a hike day, a towns-and-food day and an event day).
 - Each itinerary has 1 to 4 stops in visiting order, close to one another (within about 45 minutes).
 - At most one big hike per day, and no more than two meals. Put meals at sensible times: breakfast places early, lunch around noon, dinner after 5.
 - Respect the weather: steer outdoor plans toward regions with a better forecast, and use indoor-leaning plans if the weather is bad everywhere. Above-treeline hikes need good visibility and moderate wind.
@@ -193,7 +193,10 @@ function regionLines(): string {
 }
 
 function candidateLines(ctx: PlanContext): string {
-  const top = [...ctx.scores.values()].sort((a, b) => b.score - a.score).slice(0, 45)
+  const sorted = [...ctx.scores.values()].sort((a, b) => b.score - a.score)
+  // Always include curated matches for named destinations, even if they rank lower.
+  const dest = ctx.destinations
+  const top = [...new Set([...sorted.filter((s) => dest?.placeIds.has(s.place.id)), ...sorted.slice(0, 45)])]
   return top
     .map((s) => {
       const p = s.place
@@ -213,6 +216,25 @@ function candidateLines(ctx: PlanContext): string {
       return '- ' + bits.filter(Boolean).join(' | ')
     })
     .join('\n')
+}
+
+function destinationLines(ctx: PlanContext): string {
+  const d = ctx.destinations
+  if (!d) return ''
+  const matched = [...d.placeIds].map((id) => PLACE_BY_ID[id])
+  const closed = unavailableDestinations(ctx)
+  const lines = [
+    `They want this day built around: ${d.terms.map((t) => `"${t}"`).join(', ')}.`,
+    '- Every itinerary must include at least one of these (the place itself, or for a town or area, somewhere in it).',
+    '- The 3 itineraries may share a region and even the destination itself. Vary them by what you pair with it, or the approach (a different hike, a different food stop, a different order).',
+    `- Because they asked for these, the reach is extended to ${ctx.capMin} minutes each way. The 6-hour daily driving cap still applies.`,
+    "- If a destination is closed on this date, beyond reach, or can't fit, plan around the others and say why in that itinerary's reasons.",
+  ]
+  if (matched.length) lines.push(`- Curated places matching their destinations: ${matched.map((p) => `${p.id} (${p.name})`).join('; ')}.`)
+  if (closed.length) lines.push(`- Not available on this date per the curated list: ${closed.map((p) => p.name).join('; ')}.`)
+  if (d.regionIds.size) lines.push(`- Matching regions: ${[...d.regionIds].join(', ')}.`)
+  if (d.unmatched.length) lines.push(`- Not in the curated list (find them online): ${d.unmatched.map((t) => `"${t}"`).join(', ')}.`)
+  return lines.join('\n') + '\n\n'
 }
 
 function weatherLines(ctx: PlanContext): string {
@@ -282,7 +304,7 @@ ${regionLines()}
 Their history:
 ${historyLines(ctx, trips)}
 
-Curated ideas that are in season and in reach (id | name | region | category | setting | drive from home | time needed | typical hours | tags | why now):
+${destinationLines(ctx)}Curated ideas that are in season and in reach (id | name | region | category | setting | drive from home | time needed | typical hours | tags | why now):
 ${candidateLines(ctx)}`
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: user }]
@@ -351,7 +373,8 @@ ${candidateLines(ctx)}`
         return
       }
       const region = r.itinerary.regionIds[0]
-      const dup = accepted.find((a) => a.regionIds[0] === region || a.id === r.itinerary!.id)
+      // With named destinations, plans may share a region; otherwise each needs its own.
+      const dup = accepted.find((a) => a.id === r.itinerary!.id || (!ctx.destinations && a.regionIds[0] === region))
       if (dup) {
         if (dup.id !== r.itinerary.id) problems.push(`Itinerary ${i + 1} ("${it.title}"): same region as "${dup.title}"; choose a different region`)
         return
@@ -370,7 +393,7 @@ ${candidateLines(ctx)}`
         {
           type: 'tool_result',
           tool_use_id: call.id,
-          content: `${accepted.length} itinerar${accepted.length === 1 ? 'y passed' : 'ies passed'} the checks. These did not:\n${problems.join('\n')}\n\nSubmit all 3 again, keeping the ones that passed and fixing or replacing the others. Already accepted regions: ${accepted.map((a) => a.regionIds[0]).join(', ') || 'none'}.`,
+          content: `${accepted.length} itinerar${accepted.length === 1 ? 'y passed' : 'ies passed'} the checks. These did not:\n${problems.join('\n')}\n\nSubmit all 3 again, keeping the ones that passed and fixing or replacing the others.${ctx.destinations ? '' : ` Already accepted regions: ${accepted.map((a) => a.regionIds[0]).join(', ') || 'none'}.`}`,
         },
       ],
     })

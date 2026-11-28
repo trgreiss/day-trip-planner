@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PLACE_BY_ID } from '../data/places'
 import { REGIONS } from '../data/regions'
 import { MAX_TOTAL_DRIVE_MIN, getDaylight, maxOneWayMinutes } from './daylight'
-import { buildContext, itineraryFromIds, planWithRules } from './planner'
+import { buildContext, itineraryFromIds, matchDestinations, planWithRules, unavailableDestinations } from './planner'
 import { LATEST_RETURN } from './schedule'
 import { buildHistory, foliageLevel, hikeMinutes, isAvailable } from './scoring'
 import { inWindow } from './time'
@@ -106,6 +106,47 @@ describe('rule planner', () => {
     const history = buildHistory([{ id: 't', date: '2026-09-01', title: 'x', placeIds: visited, customPlaces: [], foundPlaces: [], regionIds: first[0].regionIds, notes: '', rating: null, source: 'manual' }])
     const second = planWithRules(buildContext({ date, departMin: 480, focus: 'any' }, f, history, null))
     expect(second[0].stops.map((s) => s.placeId)).not.toEqual(visited)
+  })
+
+  it('builds all three plans around a named destination, even beyond the seasonal reach', () => {
+    const date = '2026-12-12' // normal December reach is 2 hours; Portland is about 2h40
+    const f = uniformForecast(date, {})
+    const normal = buildContext({ date, departMin: 480, focus: 'any' }, f, noHistory, null)
+    expect(normal.scores.has('portland-old-port')).toBe(false)
+
+    const ctx = buildContext({ date, departMin: 480, focus: 'any', destinations: ['Portland'] }, f, noHistory, null)
+    expect(ctx.capMin).toBe(180)
+    const plans = planWithRules(ctx)
+    expect(plans).toHaveLength(3)
+    for (const p of plans) {
+      expect(p.stops.some((s) => PLACE_BY_ID[s.placeId].region === 'portland')).toBe(true)
+      expect(p.totalDriveMin).toBeLessThanOrEqual(MAX_TOTAL_DRIVE_MIN)
+    }
+    // The three options differ.
+    expect(new Set(plans.map((p) => p.stops.map((s) => s.placeId).sort().join('|'))).size).toBe(3)
+  })
+
+  it('matches destinations by place or region name', () => {
+    const m = matchDestinations(['Mt Monadnock', "Ben & Jerry's", 'berkshires', 'Narnia'])
+    expect(m.placeIds.has('monadnock')).toBe(true)
+    expect(m.placeIds.has('ben-jerrys')).toBe(true)
+    expect(m.regionIds.has('berkshires')).toBe(true)
+    expect(m.unmatched).toEqual(['Narnia'])
+  })
+
+  it('reports destinations that are closed on the date and plans around the ones that are open', () => {
+    const date = '2026-12-12'
+    const ctx = buildContext({ date, departMin: 480, focus: 'any', destinations: ['Flume Gorge', 'Littleton'] }, uniformForecast(date, {}), noHistory, null)
+    expect(unavailableDestinations(ctx).map((p) => p.id)).toEqual(['flume-gorge'])
+    const plans = planWithRules(ctx)
+    expect(plans.length).toBeGreaterThan(0)
+    expect(plans.every((p) => p.stops.some((s) => s.placeId === 'littleton' || PLACE_BY_ID[s.placeId].region === 'north-country'))).toBe(true)
+  })
+
+  it('falls back to open-ended plans when no destination matches the list', () => {
+    const date = '2026-12-12'
+    const ctx = buildContext({ date, departMin: 480, focus: 'any', destinations: ['Somewhere Unknown'] }, uniformForecast(date, {}), noHistory, null)
+    expect(planWithRules(ctx)).toHaveLength(3)
   })
 
   it('rejects AI orders that break the rules', () => {
