@@ -83,7 +83,7 @@ function fakeClient(turns: Turn[]) {
 async function run(turns: Turn[]) {
   const { client, requests } = fakeClient(turns)
   const progress: Progress[] = []
-  const result = await planWithClaude(ctxFor(), [], 'test-key', 'claude-sonnet-5-5', (p) => progress.push(p), client)
+  const result = await planWithClaude(ctxFor(), [], 'test-key', 'claude-sonnet-5-6', (p) => progress.push(p), client)
   return { result, requests, progress }
 }
 
@@ -227,7 +227,7 @@ describe('the Claude planning loop', () => {
       itin('Woodstock and Quechee', [curated('woodstock-village'), curated('vins')]),
     ]
     const { client, requests } = fakeClient([{ stop_reason: 'tool_use', content: [submit(plans)] }])
-    const result = await planWithClaude(ctx, [], 'k', 'claude-sonnet-5-5', () => {}, client)
+    const result = await planWithClaude(ctx, [], 'k', 'claude-sonnet-5-6', () => {}, client)
     expect(result.itineraries).toHaveLength(3)
     expect(new Set(result.itineraries.map((i) => i.regionIds[0]))).toEqual(new Set(['woodstock']))
     const prompt = requests[0].messages[0].content as string
@@ -239,5 +239,13 @@ describe('the Claude planning loop', () => {
 
   it('throws on a refusal so the app falls back to the rules', async () => {
     await expect(run([{ stop_reason: 'refusal', content: [] }])).rejects.toThrow(/declined/)
+  })
+
+  it('discards a submission that failed schema enforcement and asks again', async () => {
+    const bad = { stop_reason: 'schema_enforcement_failed', content: [submit(GOOD.slice(0, 1), 'tu_bad')] }
+    const { result, requests } = await run([bad, { stop_reason: 'tool_use', content: [submit(GOOD)] }])
+    expect(result.itineraries).toHaveLength(3)
+    expect(requests[1].messages).toEqual(requests[0].messages)
+    await expect(run([bad, bad])).rejects.toThrow(/wrong format/)
   })
 })
