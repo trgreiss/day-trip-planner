@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeTrip, normalizeTrips, parseImport, SCHEMA_VERSION } from './storage'
+import { DEFAULT_SETTINGS, modelName, normalizeTrip, normalizeTrips, parseImport, SCHEMA_VERSION, upgradeModel } from './storage'
 
 // Exactly what schema 1 (the first release) wrote to localStorage. Never edit these fixtures;
 // add new ones when the schema changes.
@@ -89,5 +89,20 @@ describe('saved trip compatibility', () => {
     expect(parseImport(v1).trips[0].title).toBe('Quechee Gorge')
     const future = JSON.stringify({ app: 'day-trip-planner', version: SCHEMA_VERSION + 1, trips: [] })
     expect(() => parseImport(future)).toThrow(/newer version/)
+  })
+})
+
+describe('retired models', () => {
+  it('moves saved settings to the successor and leaves current models alone', () => {
+    expect(DEFAULT_SETTINGS.model).toBe('claude-sonnet-5-6')
+    expect(upgradeModel({ model: 'claude-sonnet-5-5' }).model).toBe('claude-sonnet-5-6')
+    expect(upgradeModel({ model: 'claude-opus-5-5' }).model).toBe('claude-opus-5-6')
+    expect(upgradeModel({ model: 'claude-haiku-5-5' }).model).toBe('claude-haiku-5-5')
+    const backup = JSON.stringify({ app: 'day-trip-planner', version: 2, trips: [], settings: { model: 'claude-opus-5-5' } })
+    expect(parseImport(backup).settings?.model).toBe('claude-opus-5-6')
+  })
+
+  it('still names the model that made an older plan', () => {
+    expect(modelName('claude-sonnet-5-5')).toBe('Claude Sonnet 5.5')
   })
 })

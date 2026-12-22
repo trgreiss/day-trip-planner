@@ -313,6 +313,7 @@ ${candidateLines(ctx)}`
   let searches = 0
   let repairs = 0
   let nudged = false
+  let schemaRetried = false
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const stream = client.beta.messages.stream({
@@ -344,6 +345,12 @@ ${candidateLines(ctx)}`
 
     if (msg.stop_reason === 'refusal') throw new Error('Claude declined to plan this trip.')
     if (msg.stop_reason === 'max_tokens') throw new Error("Claude's answer was cut off.")
+    if (msg.stop_reason === 'schema_enforcement_failed') {
+      // The submission never matched the tool's schema. Discard it (don't add it to the history) and ask once more.
+      if (schemaRetried) throw new Error("Claude's plan came back in the wrong format.")
+      schemaRetried = true
+      continue
+    }
     messages.push({ role: 'assistant', content: msg.content })
     if (msg.stop_reason === 'pause_turn') continue
 

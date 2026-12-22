@@ -4,7 +4,7 @@ import { getDaylight, maxOneWayMinutes } from '../lib/daylight'
 import { inputKey, parseDestinations, type PlanInput, type PlanSet } from '../lib/plan-history'
 import type { Focus } from '../lib/plan-types'
 import { ABSOLUTE_MAX_ONE_WAY } from '../lib/planner'
-import { MODELS, type Settings, type Trip } from '../lib/storage'
+import { modelName, type Settings, type Trip } from '../lib/storage'
 import { addDays, dayOfWeek, fmtDateLong, fmtDuration, fmtTime, hhmmToMin, minToHHMM, todayISO } from '../lib/time'
 import ItineraryCard from './ItineraryCard'
 
@@ -36,7 +36,7 @@ function whenMade(iso: string): string {
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-const modelName = (id: string | null) => (id ? (MODELS.find((m) => m.id === id)?.label.split(' (')[0] ?? id) : 'built-in rules')
+const plannerName = (id: string | null) => (id ? modelName(id) : 'built-in rules')
 const focusLabel = (f: Focus) => FOCI.find((x) => x.id === f)?.label ?? f
 
 interface Props {
@@ -209,7 +209,7 @@ export default function PlanPage({ settings, trips, onSaveTrip, draft, onDraftCh
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
               <h2 style={{ fontSize: '1.3rem' }}>Plans for {fmtDateLong(current.input.date)}</h2>
               <span className="muted small">
-                Made {whenMade(current.createdAt)} by {modelName(current.model)}
+                Made {whenMade(current.createdAt)} by {plannerName(current.model)}
                 {current.searches ? ` · ${current.searches} web searches` : ''}
               </span>
             </div>
@@ -255,7 +255,7 @@ export default function PlanPage({ settings, trips, onSaveTrip, draft, onDraftCh
                     {p.input.destinations.length > 0 && <> · {p.input.destinations.join(', ')}</>}
                     {p.input.focus !== 'any' && <> · {focusLabel(p.input.focus)}</>}
                     <div className="muted">
-                      {p.itineraries.map((i) => i.title).join(' / ') || 'No plans'} · {modelName(p.model)} · made {whenMade(p.createdAt)}
+                      {p.itineraries.map((i) => i.title).join(' / ') || 'No plans'} · {plannerName(p.model)} · made {whenMade(p.createdAt)}
                     </div>
                   </div>
                   <div className="row" style={{ gap: 6 }}>

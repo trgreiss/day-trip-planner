@@ -52,14 +52,28 @@ export interface Trip {
 }
 
 export const MODELS = [
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (balanced)' },
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (most thorough; about twice the cost)' },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 (balanced)' },
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6 (most thorough; about twice the cost)' },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest and cheapest)' },
 ]
 
+/** Models no longer offered. Saved settings move to the successor; saved plans keep the name of the model that made them. */
+const RETIRED_MODELS: Record<string, { name: string; successor: string }> = {
+  'claude-sonnet-5-5': { name: 'Claude Sonnet 5.5', successor: 'claude-sonnet-5-6' },
+  'claude-opus-5-5': { name: 'Claude Opus 5.5', successor: 'claude-opus-5-6' },
+}
+
+export const modelName = (id: string): string => MODELS.find((m) => m.id === id)?.label.split(' (')[0] ?? RETIRED_MODELS[id]?.name ?? id
+
+/** Move saved settings off a retired model. */
+export function upgradeModel<T extends Partial<Settings>>(s: T): T {
+  const successor = s.model && RETIRED_MODELS[s.model]?.successor
+  return successor ? { ...s, model: successor } : s
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
-  model: 'claude-sonnet-5-5',
+  model: 'claude-sonnet-5-6',
   useAI: true,
   departTime: '08:00',
   maxOneWayOverride: null,
@@ -168,7 +182,7 @@ export function normalizeTrips(raw: unknown): Trip[] {
 
 export function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') }
+    return upgradeModel({ ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') })
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
@@ -217,7 +231,7 @@ export function parseImport(text: string): { trips: Trip[]; settings?: Partial<S
   if (typeof data.version === 'number' && data.version > SCHEMA_VERSION) {
     throw new Error('This backup is from a newer version of the app. Reload the page to update, then try again.')
   }
-  return { trips: normalizeTrips(data.trips), settings: data.settings, plans: Array.isArray(data.plans) ? data.plans : [] }
+  return { trips: normalizeTrips(data.trips), settings: data.settings ? upgradeModel(data.settings) : undefined, plans: Array.isArray(data.plans) ? data.plans : [] }
 }
 
 export function newId(): string {
