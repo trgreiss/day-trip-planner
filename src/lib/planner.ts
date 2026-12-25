@@ -49,13 +49,11 @@ export function matchDestinations(terms: string[]): DestinationMatch {
   const placeIds = new Set<string>()
   const regionIds = new Set<string>()
   const unmatched: string[] = []
-  for (const term of terms) {
-    const t = norm(term)
-    if (t.trim().length < 3) continue
+  const match = (t: string): boolean => {
     let hit = false
     for (const p of PLACES) {
       const n = norm(p.name)
-      // Whole-word containment either way: "Monadnock" matches "Mount Monadnock (White Dot–White Cross)".
+      // Whole-word containment either way: "Monadnock" matches "Mount Monadnock via White Dot & White Cross (Monadnock State Park)".
       if (n.includes(t) || (n.trim().length >= 6 && t.includes(n))) {
         placeIds.add(p.id)
         hit = true
@@ -67,7 +65,15 @@ export function matchDestinations(terms: string[]): DestinationMatch {
         hit = true
       }
     }
-    if (!hit) unmatched.push(term)
+    return hit
+  }
+  for (const term of terms) {
+    const t = norm(term)
+    if (t.trim().length < 3) continue
+    if (match(t)) continue
+    // "Odiorne Point State Park" is listed as "Odiorne Point & Seacoast Science Center".
+    const short = t.replace(/ state (park|beach|historic site) $/, ' ')
+    if (short === t || short.trim().length < 3 || !match(short)) unmatched.push(term)
   }
   return { terms, placeIds, regionIds, unmatched }
 }
@@ -142,11 +148,16 @@ const breakfastOnly = (p: Place) => p.tags.includes('breakfast') && !p.tags.incl
 /** A "real" hike takes a good part of the day; one per day is plenty. */
 export const isRealHike = (p: Place) => p.category === 'hike' && !!p.hike && (p.hike.miles >= 2.5 || p.hike.gainFt >= 800)
 
+/** Two routes up the same mountain, such as Mount Kearsarge from Winslow and from Rollins State Park. */
+const sameSummit = (a: Place, b: Place) =>
+  !!a.hike?.summitFt && a.hike.summitFt === b.hike?.summitFt && haversineMi(a.lat, a.lon, b.lat, b.lon) < 5
+
 /** Basic sanity rules for a set of stops, whoever proposed it. */
 export function validSet(places: Place[]): string | null {
   if (places.filter(isRealHike).length > 1) return 'More than one big hike in a day'
   if (places.filter(isMeal).length > 2) return 'More than two meal stops'
   if (new Set(places.map((p) => p.id)).size !== places.length) return 'A place appears twice'
+  if (places.some((a, i) => places.slice(i + 1).some((b) => sameSummit(a, b)))) return 'The same summit twice'
   const foodCats = places.filter((p) => FOOD.includes(p.category)).map((p) => p.category)
   if (new Set(foodCats).size !== foodCats.length) return 'Two food stops of the same kind'
   return null
