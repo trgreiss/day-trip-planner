@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PLACE_BY_ID } from '../data/places'
 import { REGIONS } from '../data/regions'
 import { MAX_TOTAL_DRIVE_MIN, getDaylight, maxOneWayMinutes } from './daylight'
-import { buildContext, itineraryFromIds, matchDestinations, planWithRules, unavailableDestinations } from './planner'
+import { buildContext, itineraryFromIds, matchDestinations, planWithRules, unavailableDestinations, validSet } from './planner'
 import { LATEST_RETURN } from './schedule'
 import { buildHistory, foliageLevel, hikeMinutes, isAvailable } from './scoring'
 import { inWindow } from './time'
@@ -50,6 +50,26 @@ describe('helpers', () => {
     expect(isAvailable(PLACE_BY_ID['tuckerman'], '2026-07-11')).toBe(true)
     expect(isAvailable(PLACE_BY_ID['norwich-farmers-market'], '2026-07-11')).toBe(true) // Saturday
     expect(isAvailable(PLACE_BY_ID['norwich-farmers-market'], '2026-07-12')).toBe(false)
+  })
+})
+
+describe('state parks', () => {
+  it('finds New Hampshire parks by their official names, including ones listed under a trail', () => {
+    const expected: Record<string, string> = {
+      'Cardigan Mountain State Park': 'mt-cardigan',
+      'Miller State Park': 'pack-monadnock',
+      'Monadnock State Park': 'monadnock',
+      'Mount Washington State Park': 'auto-road',
+      'Odiorne Point State Park': 'odiorne-point',
+      'Winslow State Park': 'mt-kearsarge',
+      'Rollins State Park': 'rollins-state-park',
+      'Franconia Notch State Park': 'franconia-notch-state-park',
+    }
+    for (const [name, id] of Object.entries(expected)) expect([...matchDestinations([name]).placeIds], name).toEqual([id])
+  })
+  it('never plans two routes up the same summit in one day', () => {
+    expect(validSet([PLACE_BY_ID['mt-kearsarge'], PLACE_BY_ID['rollins-state-park']])).toBe('The same summit twice')
+    expect(validSet([PLACE_BY_ID['mt-kearsarge'], PLACE_BY_ID['wadleigh-state-park']])).toBeNull()
   })
 })
 
