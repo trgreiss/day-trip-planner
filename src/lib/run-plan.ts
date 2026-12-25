@@ -1,6 +1,7 @@
 import type { Itinerary } from './plan-types'
 import type { Notice, PlanInput, PlanSet } from './plan-history'
 import { buildContext, planWithRules, unavailableDestinations } from './planner'
+import { holidayNote } from './holidays'
 import { buildHistory } from './scoring'
 import { newId, type Settings, type Trip } from './storage'
 import { hhmmToMin, todayISO } from './time'
@@ -24,6 +25,9 @@ export async function runPlan(input: PlanInput, settings: Settings, trips: Trip[
   }
   if (daysOut > 15) notices.push({ text: "That's beyond the 16-day forecast, so these plans use typical weather for the season. Check back closer to the day." })
   if (daysOut < 0) notices.push({ text: "That date is in the past. You'll see what would have been suggested." })
+
+  const holiday = holidayNote(input.date)
+  if (holiday) notices.push({ text: holiday })
 
   const ctx = buildContext({ date: input.date, departMin: hhmmToMin(input.depart), focus: input.focus, destinations: input.destinations }, forecast, buildHistory(trips), settings.maxOneWayOverride)
   const useAI = settings.useAI && !!settings.apiKey
@@ -53,7 +57,7 @@ export async function runPlan(input: PlanInput, settings: Settings, trips: Trip[
 
   if (ctx.destinations && (rulesUsed || !useAI)) {
     const closed = unavailableDestinations(ctx)
-    if (closed.length) notices.push({ text: `Not available on this date: ${closed.map((p) => p.name).join(', ')} (closed for the season, or not running that day).` })
+    if (closed.length) notices.push({ text: `Not available on this date: ${closed.map((p) => p.name).join(', ')} (closed for the season or a holiday, or not running that day).` })
     if (ctx.destinations.unmatched.length && !useAI) {
       notices.push({ text: `The built-in list doesn't include ${ctx.destinations.unmatched.map((t) => `"${t}"`).join(', ')}. With an API key, Claude can look those up and plan around them.` })
     }

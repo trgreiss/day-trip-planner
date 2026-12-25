@@ -2,7 +2,9 @@ import { REGION_BY_ID } from '../data/regions'
 import type { Category, Place } from '../data/types'
 import type { Trip } from './storage'
 import type { Focus } from './plan-types'
-import { dayOfWeek, dayOfYear, inWindow, monthOf } from './time'
+import { eventStatus } from './event-dates'
+import { closedForHoliday } from './holidays'
+import { dayOfWeek, dayOfYear, monthOf } from './time'
 import { type DayWeather, type Forecast, outdoorScore, summitHigh, weatherFor } from './weather'
 
 export const HOME_REGION = 'upper-valley'
@@ -58,9 +60,9 @@ export function buildHistory(trips: Trip[]): History {
 
 export function isAvailable(p: Place, iso: string): boolean {
   if (p.months && !p.months.includes(monthOf(iso))) return false
-  if (p.days && !p.days.includes(dayOfWeek(iso))) return false
-  if (p.window && !inWindow(iso, p.window)) return false
-  return true
+  if (closedForHoliday(p, iso)) return false
+  if (p.window) return eventStatus(p, iso) !== 'off'
+  return !p.days || p.days.includes(dayOfWeek(iso))
 }
 
 /**
@@ -173,7 +175,7 @@ export function scorePlace(p: Place, iso: string, focus: Focus, forecast: Foreca
   }
   if (p.window) {
     s *= 1.5
-    reasons.push('Happening this time of year')
+    reasons.push(eventStatus(p, iso) === 'confirmed' ? 'Happening on this date' : "Usually held around this date; check this year's dates")
   }
   if (tags.has('hawk watch') && m === 9) {
     s *= 1.2
