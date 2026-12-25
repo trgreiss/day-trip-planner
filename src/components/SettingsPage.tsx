@@ -57,7 +57,7 @@ export default function SettingsPage({ settings, onChange, trips, onReplaceTrips
       <section className="card stack">
         <h2>AI planner</h2>
         <p className="muted small" style={{ margin: 0 }}>
-          With an Anthropic API key, Claude assembles each day's itineraries from the curated list of places. Without one, the built-in rules plan the days. The key is stored only in this browser and is sent only to Anthropic. Create a key in the{' '}
+          With an Anthropic API key, Claude plans each day's itineraries. It starts from the app's list of places, and searches the web for others and to check hours and event dates. Without one, the built-in rules plan the days. The key is stored only in this browser and is sent only to Anthropic. Create a key in the{' '}
           <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">
             Anthropic Console
           </a>{' '}

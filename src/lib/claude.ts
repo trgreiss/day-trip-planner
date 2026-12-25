@@ -4,6 +4,7 @@ import { PLACE_BY_ID, resolvePlaceId } from '../data/places'
 import { REGIONS, REGION_BY_ID } from '../data/regions'
 import type { Category, Place, StateCode } from '../data/types'
 import type { Itinerary } from './plan-types'
+import { holidayNote } from './holidays'
 import { itineraryFromPlaces, type PlanContext, unavailableDestinations } from './planner'
 import { hikeMinutes } from './scoring'
 import { type Trip, tripPlaces } from './storage'
@@ -291,9 +292,10 @@ export async function planWithClaude(
     events: "They want whatever's special about this date: events and seasonal things.",
   }[req.focus]
 
+  const holiday = holidayNote(req.date)
   const user = `Plan a day trip for ${fmtDateLong(req.date)}, ${req.date.slice(0, 4)} (${req.date}).
 They'd like to leave home around ${fmtTime(req.departMin)}. Sunrise is at ${fmtTime(daylight.sunrise)} and sunset at ${fmtTime(daylight.sunset)} (${daylight.hours.toFixed(1)} hours of daylight). The farthest one-way drive today is ${capMin} minutes.
-${focusText}
+${focusText}${holiday ? `\n${holiday}` : ''}
 
 Weather by region:
 ${weatherLines(ctx)}

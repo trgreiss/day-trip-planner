@@ -26,6 +26,20 @@ export interface Hike {
   aboveTreeline?: boolean
 }
 
+export type Holiday = 'thanksgiving' | 'christmas' | 'new-year'
+
+/** "The nth weekday of a month", for events that follow the calendar. */
+export interface YearlyRule {
+  month: number
+  /** 0 = Sunday */
+  weekday: number
+  nth: number
+  /** Days from that weekday to the first day of the event. */
+  offset?: number
+  /** How many days it runs. */
+  length: number
+}
+
 export interface Place {
   id: string
   name: string
@@ -50,6 +64,12 @@ export interface Place {
   hike?: Hike
   /** For events: inclusive date window "MM-DD" that repeats yearly. */
   window?: [string, string]
+  /** For events that follow a calendar rule. Takes precedence over `window` and `days`. */
+  rule?: YearlyRule
+  /** For events: dates the organizer has published, as inclusive "MM-DD" ranges by year. An empty list means it isn't held that year. Takes precedence over everything else. */
+  dates?: Record<number, [string, string][]>
+  /** Holidays it is known to open on, when places like it usually close (see lib/holidays.ts). */
+  openHolidays?: Holiday[]
   description: string
   /** Caveats shown to the user (seasonal roads, reservations, dates vary). */
   note?: string

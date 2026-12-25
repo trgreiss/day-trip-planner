@@ -48,6 +48,15 @@ describe('place data', () => {
       if (p.open) expect(p.open, p.id).toMatch(/^\d\d:\d\d$/)
       if (p.close) expect(p.close, p.id).toMatch(/^\d\d:\d\d$/)
       if (p.window) p.window.forEach((w) => expect(w, p.id).toMatch(/^\d\d-\d\d$/))
+      for (const [year, ranges] of Object.entries(p.dates ?? {})) {
+        expect(year, p.id).toMatch(/^20\d\d$/)
+        for (const [start, end] of ranges) {
+          expect(start, p.id).toMatch(/^\d\d-\d\d$/)
+          expect(end, p.id).toMatch(/^\d\d-\d\d$/)
+          expect(start <= end, `${p.id} ${year}: list a run past New Year as two ranges`).toBe(true)
+        }
+      }
+      if (p.rule || p.dates) expect(p.window, `${p.id} has event dates but no window`).toBeDefined()
       if (p.category === 'event') expect(p.window, `${p.id} event needs a window`).toBeDefined()
     }
   })
